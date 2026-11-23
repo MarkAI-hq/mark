@@ -1881,6 +1881,15 @@ export default function TracyPage({ initialPrompt }: { initialPrompt?: string } 
             );
             break;
           }
+          case "reset": {
+            // Tracy discarded what it was writing (it is calling a tool, or
+            // rewriting a rejected draft); the real reply streams next.
+            fullReply = "";
+            setMessages((prev) =>
+              prev.map((m) => m.isLoading ? { ...m, content: "" } : m)
+            );
+            break;
+          }
           case "error": {
             const errorMsg = event.message === "__AUTH_PENDING__"
               ? "__AUTH_PENDING__"

@@ -136,6 +136,11 @@ export function GuardianTracyClient({ guardianName }: { guardianName: string }) 
           accumulated += ev.delta ?? ''
           setMessages((p) => p.map((m) => (m.isLoading ? { ...m, content: accumulated } : m)))
           break
+        case 'reset':
+          // Tracy discarded what it was writing (it is calling a tool); the real reply streams next.
+          accumulated = ''
+          setMessages((p) => p.map((m) => (m.isLoading ? { ...m, content: '' } : m)))
+          break
         case 'error': {
           const msg =
             ev.message === '__AUTH_PENDING__'
