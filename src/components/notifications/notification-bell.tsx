@@ -151,7 +151,13 @@ export function NotificationBell() {
 
   function handleOpenChange(next: boolean) {
     setOpen(next)
-    if (next) fetchNotifications()
+    if (next) {
+      fetchNotifications()
+      return
+    }
+    // Closing the panel means the user has seen everything in it: clear the
+    // badge for real (server-side) so the next poll doesn't bring it back.
+    if (notifications.some((n) => !n.is_read)) handleMarkAllRead()
   }
 
   function handleMarkRead(notificationId: string) {
@@ -168,7 +174,8 @@ export function NotificationBell() {
   function handleMarkAllRead() {
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
     startTransition(async () => {
-      await markAllNotificationsRead()
+      const { error } = await markAllNotificationsRead()
+      if (!error) await fetchNotifications()
     })
   }
 

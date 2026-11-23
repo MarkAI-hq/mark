@@ -1530,12 +1530,12 @@ export function StudentTracyPage({ user, weakSubjects, currentTopics, initialNot
           <div className="px-[22px] pt-3 pb-[18px] border-t border-[#e8e8e6] dark:border-[#1f1f1f] shrink-0">
             <PendingAttachmentChips files={attach.files} onRemove={attach.remove} />
             {/* Input wrapper */}
-            <div className={`flex items-center gap-2.5 bg-[#f6f6f5] dark:bg-[#141414] border rounded-[14px] px-4 py-[6px] transition-all ${
+            <div className={`flex min-w-0 items-center gap-2.5 bg-[#f6f6f5] dark:bg-[#141414] border rounded-[14px] px-4 py-[6px] transition-all ${
               inputFocused
                 ? 'border-[#b88a1f] shadow-[0_0_0_3px_#ecdfc2] dark:shadow-[0_0_0_3px_#332b12]'
                 : 'border-[#e2e2df] dark:border-[#2a2a2a]'
             }`}>
-              <AttachButton onFiles={attach.add} disabled={streaming} className="-ml-2" />
+              <AttachButton onFiles={attach.add} disabled={streaming} className="-ml-1.5" />
               <input
                 ref={inputRef}
                 {...noPasteProps('tracy-chat')}
@@ -1545,7 +1545,7 @@ export function StudentTracyPage({ user, weakSubjects, currentTopics, initialNot
                 onFocus={() => setInputFocused(true)}
                 onBlur={() => setInputFocused(false)}
                 placeholder={`Ask ${assistantName} anything…`}
-                className="flex-1 border-0 bg-transparent outline-none text-[14px] text-[#2a2722] dark:text-[#f4ead8] placeholder:text-[#938b7c] font-[inherit] py-2"
+                className="min-w-0 flex-1 border-0 bg-transparent outline-none text-[14px] text-[#2a2722] dark:text-[#f4ead8] placeholder:text-[#938b7c] font-[inherit] py-2"
               />
               {streaming ? (
               <button

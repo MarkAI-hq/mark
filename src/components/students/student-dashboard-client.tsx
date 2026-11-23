@@ -35,6 +35,7 @@ import { formatTopicTitle } from '@/lib/utils'
 import { FoundationNote, remediationOf } from '@/components/students/foundation-note'
 import { FocusWeekCard } from '@/components/focus/focus-week-card'
 import { DailyGoalCard } from '@/components/students/daily-goal-card'
+import { groupByTopic, formatWeekSpan } from '@/lib/topic-groups'
 
 const LESSON_TYPE_CONFIG: Record<string, { label: string; color: string }> = {
   catch_up:     { label: 'Catch-Up',     color: 'bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300' },
@@ -302,13 +303,22 @@ export function StudentDashboardClient({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {currentWeekEntries.slice(0, 4).map((entry: any, i: number) => (
-                <TableRow key={i}>
-                  <TableCell className="text-xs font-medium">{formatTopicTitle(entry.topic)}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{entry.subject ?? ''}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">Wk {entry.week_number}</TableCell>
+              {groupByTopic(currentWeekEntries as any[], {
+                subject: (e) => e.subject,
+                topic: (e) => e.topic,
+                week: (e) => e.week_number,
+              }).slice(0, 4).map((g) => (
+                <TableRow key={g.key}>
+                  <TableCell className="text-xs font-medium">
+                    {formatTopicTitle(g.topic)}
+                    {g.items.length > 1 && (
+                      <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">· {g.items.length} lessons</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{g.subject || '—'}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground whitespace-nowrap">{formatWeekSpan(g.weeks)}</TableCell>
                   <TableCell>
-                    {entry.is_delivered && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
+                    {g.items.every((e: any) => e.is_delivered) && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
                   </TableCell>
                 </TableRow>
               ))}

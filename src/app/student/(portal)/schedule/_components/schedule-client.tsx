@@ -17,7 +17,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { DataTable } from '@/components/ui/data-table'
+import { DataTable, RowExpandToggle } from '@/components/ui/data-table'
+import { groupByTopic, formatWeekSpan, mergedSubtopics } from '@/lib/topic-groups'
 import { formatTopicTitle, splitTopicHeadline } from '@/lib/utils'
 import { toast } from 'sonner'
 import {
@@ -132,32 +133,50 @@ function ThisWeekTable({
   initiating: boolean
   initiatingEntry: string | null
 }) {
-  const columns: ColumnDef<any>[] = [
+  // One row per subject + topic (a topic taught over several periods used to
+  // repeat), sectioned by subject so it's always clear which class it is.
+  const groups = groupByTopic(
+    [...entries].sort((a, b) => String(a.subject ?? '').localeCompare(String(b.subject ?? ''))),
+    { subject: (e) => e.subject, topic: (e) => e.topic, week: (e) => e.week_number },
+  ).sort((a, b) => a.subject.localeCompare(b.subject))
+  type G = (typeof groups)[number]
+  const deliveredCount = (g: G) => g.items.filter((e) => e.is_delivered).length
+  // The entry the action acts on: the first one not yet delivered, else the first.
+  const target = (g: G) => g.items.find((e) => !e.is_delivered) ?? g.items[0]
+
+  const columns: ColumnDef<G>[] = [
     {
-      accessorKey: 'topic',
+      id: 'topic',
       header: 'Topic',
+      accessorFn: (g) => `${g.topic} ${g.subject}`,
       cell: ({ row }) => {
-        const entry = row.original
-        const { headline, extraCount } = splitTopicHeadline(entry.topic)
+        const g = row.original
+        const allDelivered = deliveredCount(g) === g.items.length
+        const { headline, extraCount } = splitTopicHeadline(g.topic)
+        const subs = mergedSubtopics(g.items, (e) => e.subtopics as string[])
         return (
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className={`rounded-full p-1 shrink-0 ${entry.is_delivered ? 'bg-emerald-100' : 'bg-muted'}`}>
-                {entry.is_delivered
-                  ? <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                  : <AlertCircle className="h-3 w-3 text-muted-foreground" />
-                }
+          <div className="flex min-w-0 items-start gap-1.5">
+            <RowExpandToggle row={row} />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className={`rounded-full p-1 shrink-0 ${allDelivered ? 'bg-emerald-100' : 'bg-muted'}`}>
+                  {allDelivered
+                    ? <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                    : <AlertCircle className="h-3 w-3 text-muted-foreground" />
+                  }
+                </div>
+                <span className="font-medium text-sm">{headline}</span>
+                {extraCount > 0 && (
+                  <Badge variant="secondary" className="text-[11px] px-1.5 py-0">+{extraCount} more</Badge>
+                )}
               </div>
-              <span className="font-medium text-sm">{headline}</span>
-              {extraCount > 0 && (
-                <Badge variant="secondary" className="text-[11px] px-1.5 py-0">+{extraCount} more</Badge>
+              {subs.length > 0 && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  {subs.slice(0, 3).map(formatTopicTitle).join(' · ')}
+                  {subs.length > 3 ? ` · +${subs.length - 3}` : ''}
+                </p>
               )}
             </div>
-            {(entry.subtopics as string[])?.length > 0 && (
-              <p className="text-xs text-muted-foreground mt-1">
-                {(entry.subtopics as string[]).slice(0, 3).join(' · ')}
-              </p>
-            )}
           </div>
         )
       },
@@ -165,49 +184,47 @@ function ThisWeekTable({
     {
       id: 'week',
       header: 'Week',
-      accessorFn: (e) => e.week_number,
-      cell: ({ getValue }) => <span className="text-xs text-muted-foreground tabular-nums">Wk {getValue<number>()}</span>,
+      accessorFn: (g) => g.weeks[0] ?? 0,
+      cell: ({ row }) => <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">{formatWeekSpan(row.original.weeks)}</span>,
     },
     {
       id: 'status',
       header: 'Status',
-      accessorFn: (e) => (e.is_delivered ? 'Delivered' : 'Upcoming'),
-      cell: ({ row }) => row.original.is_delivered
-        ? <Badge className="text-[11px] px-1.5 py-0 bg-emerald-100 text-emerald-700">Delivered</Badge>
-        : <Badge variant="secondary" className="text-[11px] px-1.5 py-0">Upcoming</Badge>,
+      accessorFn: (g) => deliveredCount(g) / g.items.length,
+      cell: ({ row }) => {
+        const g = row.original
+        const n = deliveredCount(g)
+        if (n === g.items.length) return <Badge className="text-[11px] px-1.5 py-0 bg-emerald-100 text-emerald-700">Delivered</Badge>
+        if (n === 0) return <Badge variant="secondary" className="text-[11px] px-1.5 py-0">Upcoming</Badge>
+        return <Badge variant="secondary" className="text-[11px] px-1.5 py-0">{n} of {g.items.length} taught</Badge>
+      },
     },
     {
       id: 'duration',
       header: 'Duration',
-      cell: ({ row }) => row.original.duration_lessons
-        ? (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Clock className="h-3 w-3" />
-            {row.original.duration_lessons} lesson{row.original.duration_lessons > 1 ? 's' : ''}
-          </span>
-        )
-        : null,
+      cell: ({ row }) => {
+        const total = row.original.items.reduce((s, e) => s + (e.duration_lessons ?? 0), 0)
+        return total
+          ? (
+            <span className="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap">
+              <Clock className="h-3 w-3" />
+              {total} lesson{total > 1 ? 's' : ''}
+            </span>
+          )
+          : null
+      },
     },
     {
       id: 'actions',
       header: '',
       cell: ({ row }) => {
-        const entry = row.original
-        const busy = initiating && initiatingEntry === entry.id
+        const entry = target(row.original)
         return (
-          <Button
-            size="sm"
-            className={`h-7 text-xs shrink-0 gap-1 font-semibold ${
-              entry.is_delivered
-                ? 'bg-gold hover:bg-gold/90 text-gold-foreground'
-                : 'bg-muted hover:bg-muted/80 text-foreground border border-border/80'
-            }`}
-            onClick={() => onStudyThis(entry.id, entry.is_delivered, entry.subject, entry.topic)}
-            disabled={busy}
-          >
-            <Sparkles className="h-3 w-3" />
-            {busy ? '…' : entry.is_delivered ? 'Review' : 'Pre-study'}
-          </Button>
+          <StudyThisButton
+            entry={entry}
+            busy={initiating && initiatingEntry === entry.id}
+            onStudyThis={onStudyThis}
+          />
         )
       },
     },
@@ -216,9 +233,61 @@ function ThisWeekTable({
   return (
     <DataTable
       columns={columns}
-      data={entries}
+      data={groups}
       filter={{ prompt: 'Search topics...', column: 'topic' }}
+      groupLabel={(g) => g.subject || 'Other'}
+      renderExpanded={(g) =>
+        g.items.length > 1 ? (
+          <ul className="divide-y divide-border/50">
+            {g.items.map((e) => (
+              <li key={e.id} className="flex items-center justify-between gap-3 px-12 py-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium">
+                    Wk {e.week_number} · {e.is_delivered ? 'Taught' : 'Upcoming'}
+                  </p>
+                  {(e.subtopics as string[])?.length > 0 && (
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      {(e.subtopics as string[]).map(formatTopicTitle).join(' · ')}
+                    </p>
+                  )}
+                </div>
+                <StudyThisButton
+                  entry={e}
+                  busy={initiating && initiatingEntry === e.id}
+                  onStudyThis={onStudyThis}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : null
+      }
     />
+  )
+}
+
+function StudyThisButton({
+  entry,
+  busy,
+  onStudyThis,
+}: {
+  entry: any
+  busy: boolean
+  onStudyThis: (id: string, isDelivered: boolean, subject: string, topic: string) => void
+}) {
+  return (
+    <Button
+      size="sm"
+      className={`h-7 text-xs shrink-0 gap-1 font-semibold ${
+        entry.is_delivered
+          ? 'bg-gold hover:bg-gold/90 text-gold-foreground'
+          : 'bg-muted hover:bg-muted/80 text-foreground border border-border/80'
+      }`}
+      onClick={() => onStudyThis(entry.id, entry.is_delivered, entry.subject, entry.topic)}
+      disabled={busy}
+    >
+      <Sparkles className="h-3 w-3" />
+      {busy ? '…' : entry.is_delivered ? 'Review' : 'Pre-study'}
+    </Button>
   )
 }
 
@@ -538,7 +607,9 @@ export function ScheduleClient({
             </Card>
           ) : (
             <ThisWeekTable
-              entries={currentWeekEntries}
+              // Class schemes don't stamp a subject on each entry — fall back
+              // to the scheme's, so every row says which subject it is.
+              entries={currentWeekEntries.map((e: any) => ({ ...e, subject: e.subject ?? sow?.subject ?? null }))}
               onStudyThis={handleStudyThis}
               initiating={initiating}
               initiatingEntry={initiatingEntry}

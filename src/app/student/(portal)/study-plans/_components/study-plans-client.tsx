@@ -22,7 +22,9 @@ import { Label }  from '@/components/ui/label'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { DataTable } from '@/components/ui/data-table'
+import { DataTable, RowExpandToggle } from '@/components/ui/data-table'
+import { groupByTopic } from '@/lib/topic-groups'
+import { WeekSpanBar } from '@/components/students/week-span-bar'
 import { CompletedPlansTable } from '@/components/students/completed-plans-table'
 import { PendingPlansTable } from '@/components/students/pending-plans-table'
 import { ReviewListCard } from '@/components/students/review-list-card'
@@ -149,6 +151,11 @@ function ReviewStrip({ plans, onStudio }: { plans: StudyPlan[]; onStudio: (planI
       return isToday(d) || isPast(d)
     })
     .sort((a, b) => (a.next_review_date ?? '').localeCompare(b.next_review_date ?? ''))
+    // One review per subject + topic (the most overdue) — several completed
+    // lessons on a topic otherwise list the same review more than once.
+    .filter((p, i, all) =>
+      all.findIndex((q) => q.subject.toLowerCase() === p.subject.toLowerCase() && q.topic.toLowerCase() === p.topic.toLowerCase()) === i,
+    )
 
   if (due.length === 0) return null
 
@@ -205,6 +212,8 @@ function ReviewStrip({ plans, onStudio }: { plans: StudyPlan[]; onStudio: (planI
 
 // ── SoW ribbon ────────────────────────────────────────────────────────────────
 
+const ACHIEVEMENT_RANK: Record<string, number> = { none: 0, some: 1, all: 2 }
+
 function SowRibbon({
   topics, onStartTopic, pendingTopicId,
 }: {
@@ -213,22 +222,31 @@ function SowRibbon({
   pendingTopicId: string | null
 }) {
   if (topics.length === 0) return null
-  const ordered = [...topics].sort((a, b) => a.week_number - b.week_number)
+  // One row per topic with its week span on a term track (topics run over
+  // several weeks); status is the least-achieved week, and "Open" starts the
+  // first week not yet mastered. Expand to see/open a specific week.
+  const groups = groupByTopic(topics, {
+    subject: () => '',
+    topic: (t) => t.topic,
+    week: (t) => t.week_number,
+  })
+  type G = (typeof groups)[number]
+  const totalWeeks = Math.max(...topics.map((t) => t.week_number), 1)
+  const worst = (g: G) =>
+    [...g.items].sort((a, b) => (ACHIEVEMENT_RANK[a.achievement] ?? 0) - (ACHIEVEMENT_RANK[b.achievement] ?? 0))[0]
+  const next = (g: G) =>
+    [...g.items].sort((a, b) => a.week_number - b.week_number).find((t) => t.achievement !== 'all') ?? g.items[0]
 
-  const columns: ColumnDef<GradebookTopic>[] = [
+  const columns: ColumnDef<G>[] = [
     {
-      id: 'week',
-      header: 'Week',
-      accessorFn: (t) => t.week_number,
-      cell: ({ getValue }) => <span className="text-xs text-muted-foreground tabular-nums">W{getValue<number>()}</span>,
-    },
-    {
-      accessorKey: 'topic',
+      id: 'topic',
       header: 'Topic',
+      accessorFn: (g) => g.topic,
       cell: ({ row }) => {
-        const style = ACHIEVEMENT_STYLE[row.original.achievement] ?? ACHIEVEMENT_STYLE.none
+        const style = ACHIEVEMENT_STYLE[worst(row.original).achievement] ?? ACHIEVEMENT_STYLE.none
         return (
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <RowExpandToggle row={row} />
             <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${style.dot}`} />
             <span className="text-sm truncate">{formatTopicTitle(row.original.topic)}</span>
           </div>
@@ -236,25 +254,38 @@ function SowRibbon({
       },
     },
     {
+      id: 'week',
+      header: 'Weeks',
+      accessorFn: (g) => g.weeks[0] ?? 0,
+      cell: ({ row }) => <WeekSpanBar weeks={row.original.weeks} totalWeeks={totalWeeks} />,
+    },
+    {
       id: 'status',
       header: 'Status',
-      accessorFn: (t) => t.achievement,
+      accessorFn: (g) => worst(g).achievement,
       cell: ({ row }) => {
-        const style = ACHIEVEMENT_STYLE[row.original.achievement] ?? ACHIEVEMENT_STYLE.none
-        return <span className="text-xs text-muted-foreground">{style.label}</span>
+        const g = row.original
+        const done = g.items.filter((t) => t.achievement === 'all').length
+        const style = ACHIEVEMENT_STYLE[worst(g).achievement] ?? ACHIEVEMENT_STYLE.none
+        return (
+          <span className="text-xs text-muted-foreground">
+            {g.items.length > 1 && done > 0 && done < g.items.length ? `${done} of ${g.items.length} mastered` : style.label}
+          </span>
+        )
       },
     },
     {
       id: 'actions',
       header: '',
       cell: ({ row }) => {
-        const busy = pendingTopicId === row.original.entry_id
+        const t = next(row.original)
+        const busy = pendingTopicId === t.entry_id
         return (
           <Button
             size="sm"
             variant="ghost"
             className="h-7 gap-1 text-xs text-muted-foreground hover:text-gold"
-            onClick={() => onStartTopic(row.original)}
+            onClick={() => onStartTopic(t)}
             disabled={busy}
           >
             {busy
@@ -270,8 +301,33 @@ function SowRibbon({
   return (
     <DataTable
       columns={columns}
-      data={ordered}
+      data={groups}
       filter={{ prompt: 'Search topics...', column: 'topic' }}
+      renderExpanded={(g) =>
+        g.items.length > 1 ? (
+          <ul className="divide-y divide-border/50">
+            {[...g.items].sort((a, b) => a.week_number - b.week_number).map((t) => {
+              const style = ACHIEVEMENT_STYLE[t.achievement] ?? ACHIEVEMENT_STYLE.none
+              const busy = pendingTopicId === t.entry_id
+              return (
+                <li key={t.entry_id} className="flex items-center gap-3 px-12 py-2">
+                  <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">Wk {t.week_number}</span>
+                  <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${style.dot}`} />
+                  <span className="min-w-0 flex-1 text-xs text-muted-foreground">{style.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => onStartTopic(t)}
+                    disabled={busy}
+                    className="text-xs font-medium text-gold hover:underline disabled:opacity-60"
+                  >
+                    {busy ? 'Starting…' : 'Open'}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : null
+      }
     />
   )
 }

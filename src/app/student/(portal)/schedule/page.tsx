@@ -81,7 +81,7 @@ export default async function SchedulePage({ searchParams }: Props) {
 
   return (
     <div className="space-y-4">
-      <RollingWindow initial={rolling} />
+      <RollingWindow initial={rolling} studentId={studentId} paceSettings={paceSettings} />
       <ScheduleClient
         user={user}
         sow={sowData.sow}

@@ -304,14 +304,14 @@ export function AssistantPanel() {
               }}
               rows={1}
               placeholder={`Message ${assistant}…`}
-              className="max-h-32 min-h-[24px] flex-1 resize-none bg-transparent text-[14px] outline-none placeholder:text-muted-foreground"
+              className="max-h-32 min-h-[24px] min-w-0 flex-1 resize-none bg-transparent text-[14px] outline-none placeholder:text-muted-foreground"
               aria-label={`Message ${assistant}`}
             />
             {streaming ? (
               <button
                 type="button"
                 onClick={() => tracyStream.stop()}
-                className="rounded-lg bg-muted p-1.5 text-foreground"
+                className="shrink-0 rounded-lg bg-muted p-1.5 text-foreground"
                 aria-label="Stop"
               >
                 <Square className="h-4 w-4" />
@@ -320,7 +320,7 @@ export function AssistantPanel() {
               <button
                 type="submit"
                 disabled={!input.trim()}
-                className="rounded-lg bg-[#b88a1f] p-1.5 text-white disabled:opacity-40"
+                className="shrink-0 rounded-lg bg-[#b88a1f] p-1.5 text-white disabled:opacity-40"
                 aria-label="Send"
               >
                 <ArrowUp className="h-4 w-4" />

@@ -2353,7 +2353,7 @@ export default function TracyPage({ initialPrompt }: { initialPrompt?: string } 
                       placeholder="Ask Tracy anything…"
                       rows={1}
                       disabled={controlsDisabled}
-                      className="flex-1 bg-transparent border-none outline-none resize-none text-sm text-foreground placeholder:text-muted-foreground/50 leading-relaxed min-h-[24px] max-h-[160px] py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="min-w-0 flex-1 bg-transparent border-none outline-none resize-none text-sm text-foreground placeholder:text-muted-foreground/50 leading-relaxed min-h-[24px] max-h-[160px] py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                     />
 
                     <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -2382,7 +2382,7 @@ export default function TracyPage({ initialPrompt }: { initialPrompt?: string } 
                           type="button"
                           onClick={stopGeneration}
                           title="Stop generation"
-                          className="w-9 h-9 rounded-xl flex items-center justify-center bg-foreground/10 text-foreground hover:bg-foreground/20 transition-all shadow-sm"
+                          className="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-foreground/10 text-foreground hover:bg-foreground/20 transition-all shadow-sm"
                         >
                           <Square className="w-3.5 h-3.5 fill-current" />
                         </button>
@@ -2391,7 +2391,7 @@ export default function TracyPage({ initialPrompt }: { initialPrompt?: string } 
                           type="button"
                           onClick={() => send()}
                           disabled={!!confirmation || (!input.trim() && pendingFiles.length === 0)}
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all shadow-sm ${
+                          className={`w-9 h-9 shrink-0 rounded-xl flex items-center justify-center transition-all shadow-sm ${
                             !input.trim() && pendingFiles.length === 0
                               ? "bg-muted text-muted-foreground opacity-50 cursor-not-allowed"
                               : "bg-[#c9a84c] text-white hover:opacity-90"

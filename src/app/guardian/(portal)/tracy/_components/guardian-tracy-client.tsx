@@ -395,15 +395,15 @@ export function GuardianTracyClient({ guardianName }: { guardianName: string }) 
             }
           }}
           placeholder="Ask about your child's progress, or attach a report card…"
-          className="min-h-[44px] max-h-32 resize-none"
+          className="min-h-[44px] max-h-32 min-w-0 flex-1 resize-none"
           disabled={streaming}
         />
         {streaming ? (
-          <Button size="icon" variant="secondary" onClick={stopGeneration} title="Stop" aria-label="Stop">
+          <Button size="icon" variant="secondary" onClick={stopGeneration} title="Stop" aria-label="Stop" className="shrink-0">
             <Square className="h-3.5 w-3.5 fill-current" />
           </Button>
         ) : (
-          <Button size="icon" onClick={() => send(input)} disabled={attach.uploading || (!input.trim() && !attach.ready)}>
+          <Button size="icon" className="shrink-0" aria-label="Send" onClick={() => send(input)} disabled={attach.uploading || (!input.trim() && !attach.ready)}>
             <Send className="h-4 w-4" />
           </Button>
         )}
