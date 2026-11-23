@@ -283,9 +283,60 @@ export async function restoreCurriculumVersion(id: string, versionId: string) {
   )
 }
 
+export interface DroppedEdge {
+  topic:        string
+  prerequisite: string
+  reason:       'unknown_topic' | 'unknown_prerequisite' | 'later_year' | 'cycle' | 'self'
+}
+
 export interface AiFillResult {
   sections_affected: string[]
   proposed_patch:    Record<string, unknown>
+  warnings?:         string[]
+  dropped_edges?:    DroppedEdge[]
+}
+
+export type CatalogPlacement = { band: string; placement: 'compulsory' | 'elective' }
+
+export interface PublishCheckItem {
+  id:       string
+  label:    string
+  status:   'pass' | 'fail' | 'info'
+  blocking: boolean
+  detail?:  string
+}
+
+export interface PublishCheckResult {
+  schema_id:   string
+  subject:     string
+  status:      string
+  can_publish: boolean
+  checks:      PublishCheckItem[]
+  bands:       { band: string; levels: string[] }[]
+  placements:  CatalogPlacement[]
+  schools:     { organization_id: string; name: string; school_code: string | null }[]
+}
+
+export interface PublishResult {
+  schema_id:  string
+  status:     string
+  placements: CatalogPlacement[]
+  checks:     PublishCheckItem[]
+  schemes:    { organization_id: string; name: string; created: number; activated: number; error?: string }[]
+}
+
+export async function getCurriculumPublishCheck(id: string) {
+  return fetcher<PublishCheckResult>(`/root/curricula/${encodeURIComponent(id)}/publish-check`)
+}
+
+export async function publishCurriculum(
+  id: string,
+  data: { placements: CatalogPlacement[]; org_ids: string[] },
+) {
+  return fetcher<PublishResult>(`/root/curricula/${encodeURIComponent(id)}/publish`, {
+    method: 'POST',
+    body:   JSON.stringify(data),
+  })
 }
 
 export async function aiSuggestFill(

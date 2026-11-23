@@ -1,15 +1,16 @@
 'use client'
 
 import { useState } from 'react'
-import { Edit3, Wand2, History, BookOpen } from 'lucide-react'
+import { Edit3, Wand2, History, BookOpen, Rocket } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CurriculumEditor } from './curriculum-editor'
 import { AiFillPanel } from './ai-fill-panel'
 import { VersionHistoryPanel } from './version-history-panel'
 import { NccdContentPanel } from './ncdc-content-panel'
+import { PublishPanel } from './publish-panel'
 import type { CurriculumSchemaVersion } from '@/lib/actions/root'
 
-type Tab = 'edit' | 'ai-fill' | 'versions' | 'ncdc'
+type Tab = 'edit' | 'ai-fill' | 'versions' | 'ncdc' | 'publish'
 
 function deepMerge(
   target: Record<string, unknown>,
@@ -67,6 +68,7 @@ export function CurriculumEditorShell({
     { id: 'ai-fill',  label: 'AI Fill',          icon: Wand2 },
     { id: 'ncdc',     label: 'NCDC Content',     icon: BookOpen },
     { id: 'versions', label: 'Version History',  icon: History, badge: versions.length },
+    { id: 'publish',  label: 'Publish',          icon: Rocket },
   ]
 
   return (
@@ -131,6 +133,11 @@ export function CurriculumEditorShell({
             setActiveTab('edit')
           }}
         />
+      </TabsContent>
+
+      <TabsContent value="publish">
+        {/* Mounted only when opened, so the checks read the latest saved version. */}
+        {activeTab === 'publish' && <PublishPanel schemaId={schemaId} />}
       </TabsContent>
 
       <TabsContent value="versions">
