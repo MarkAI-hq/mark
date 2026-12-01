@@ -133,6 +133,15 @@ export interface LessonProgressPayload {
   probe_correct_at: number[]
   initial_misconception: string | null
   achieved_refs: string[]
+  /** Adaptive router state (scenes inserted at runtime, re-explain count, representations tried). */
+  adaptive?: AdaptiveLessonState
+}
+
+export interface AdaptiveLessonState {
+  insertions: { after: number; scenes: any[] }[]
+  reexplains: number
+  tried: string[]
+  tier_used?: 'tracy' | 'peer' | 'guide'
 }
 
 /** Best-effort save of in-flight lesson position (cross-device resume). No revalidation — it must stay cheap. */

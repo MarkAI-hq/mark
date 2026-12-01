@@ -395,6 +395,7 @@ export function StudioShell({ plan, scenes, user, isPractice }: Props) {
       serverProgress={isPractice ? null : (plan as any).progress_snapshot}
       onSaveProgress={isPractice ? undefined : (p) => { void saveLessonProgress(plan.id, p).catch(() => {}) }}
       remediation={remediationOf(plan)}
+      adaptive={!isPractice}
     />
   )
 }

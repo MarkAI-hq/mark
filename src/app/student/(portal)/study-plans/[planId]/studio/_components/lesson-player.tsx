@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
+import { toast } from 'sonner'
 import {
   ChevronLeft, ChevronRight, X, CheckCircle2, Volume2, VolumeX, VolumeOff, Lock,
 } from 'lucide-react'
@@ -23,11 +24,18 @@ import { SceneOutcomesIntro }           from './scene-outcomes-intro'
 import { SceneOutcomesCheck }           from './scene-outcomes-check'
 import { SceneInteractive }             from './scene-interactive'
 import { SceneUnknown }                 from './scene-unknown'
+import { SceneReExplain }               from './scene-re-explain'
+import { AdaptiveDecisionCard }         from './adaptive-decision-card'
 import { LessonSidebar }                from './lesson-sidebar'
 import { formatTopicTitle }             from '@/lib/utils'
 import { AskTracyChip }                 from '@/components/students/ask-tracy-chip'
 import { AssistantName }                from '@/components/students/assistant-name'
-import type { LessonProgressPayload }   from '@/lib/actions/study-plans'
+import { initiateFreeStudyPlan, type LessonProgressPayload, type AdaptiveLessonState } from '@/lib/actions/study-plans'
+import {
+  routerMasteryCheck, routerPrereqCheck, routerReExplain,
+  type Representation, type RouterDecision,
+} from '@/lib/actions/adaptive-router'
+import { useOpenStartedLesson }         from '@/hooks/use-open-started-lesson'
 import { FoundationNote, type LessonRemediation } from '@/components/students/foundation-note'
 
 // ── Resume-where-you-left-off ────────────────────────────────────────────────
@@ -43,8 +51,10 @@ interface SavedProgress {
   probeCorrectAt: number[]
   initialMisconception: string | null
   achievedRefs: string[]
+  /** Base (generated) scene count — inserted adaptive scenes are not counted. */
   total: number
   ts: number
+  adaptive?: AdaptiveLessonState
 }
 
 const progressKey = (planId: string) => `lesson_progress:${planId}`
@@ -56,7 +66,8 @@ function readProgress(planId: string, total: number): SavedProgress | null {
     if (!raw) return null
     const p = JSON.parse(raw) as SavedProgress
     if (!p || p.total !== total || Date.now() - p.ts > PROGRESS_TTL_MS) return null
-    if (typeof p.index !== 'number' || p.index < 0 || p.index >= total) return null
+    const inserted = (p.adaptive?.insertions ?? []).reduce((n, x) => n + (x.scenes?.length ?? 0), 0)
+    if (typeof p.index !== 'number' || p.index < 0 || p.index >= total + inserted) return null
     return p
   } catch { return null }
 }
@@ -102,12 +113,49 @@ const GATED_TYPES = new Set([
 const KNOWN_TYPES = new Set([
   'slide', 'quiz', 'simulation', 'whiteboard', 'pbl_stage', 'cornell_notes', 'hint_quiz', 'probe',
   'misconception_redirect', 'peer_teach', 'mastery_moment', 'phenomenon_story', 'retrieval_flash',
-  'outcomes_intro', 'outcomes_check', 'interactive',
+  'outcomes_intro', 'outcomes_check', 'interactive', 're_explain',
 ])
 
 function requiresGate(scene: any): boolean {
   return GATED_TYPES.has(scene?.type)
 }
+
+// ── Adaptive router helpers ──────────────────────────────────────────────────
+
+const EMPTY_ADAPTIVE: AdaptiveLessonState = { insertions: [], reexplains: 0, tried: [] }
+
+/** Base scenes with runtime insertions (re-explain + re-check) spliced in after their anchor. */
+function applyInsertions(base: any[], insertions: AdaptiveLessonState['insertions']): any[] {
+  if (!insertions.length) return base
+  const out = [...base]
+  // Anchors are indices in the list as it stood when inserted, so apply in order.
+  for (const ins of insertions) out.splice(ins.after + 1, 0, ...(ins.scenes ?? []))
+  return out
+}
+
+/** Which representation explained the concept before the scene at `idx`. */
+function representationBefore(scenes: any[], idx: number): Representation {
+  for (let i = idx - 1; i >= 0; i--) {
+    const s = scenes[i]
+    if (s?.type === 're_explain') return (s.content?.representation as Representation) ?? 'text'
+    if (s?.type === 'simulation') return 'simulation'
+    if (s?.type === 'interactive') return 'interactive'
+    if (s?.type === 'slide' || s?.type === 'misconception_redirect') return 'text'
+  }
+  return 'text'
+}
+
+/** First Apply-stage scene after `from` (project, activity), else the final check. */
+function applyIndexAfter(scenes: any[], from: number): number {
+  for (let i = from + 1; i < scenes.length; i++) {
+    const t = scenes[i]?.type
+    if (t === 'pbl_stage' || t === 'interactive' || scenes[i]?.five_e_stage === 'Apply') return i
+  }
+  const check = scenes.findIndex((s, i) => i > from && s?.type === 'outcomes_check')
+  return check > from ? check : from + 1
+}
+
+const MASTERY_PASS_RATIO = 0.7
 
 // Click-to-zoom lightbox for the scene preview image — mirrors the pattern
 // already used in scene-slide.tsx so both image spots behave consistently.
@@ -180,6 +228,8 @@ interface LessonPlayerProps {
   onSaveProgress?: (payload: LessonProgressPayload) => void
   /** Set when this is a foundation lesson (content.remediation) — explained on the first step. */
   remediation?: LessonRemediation | null
+  /** Run the adaptive lesson router at the probe and mastery-check gates (server flag ADAPTIVE_ROUTER must also be on). */
+  adaptive?: boolean
 }
 
 // Server snapshots are snake_case; normalise to the local shape.
@@ -187,7 +237,10 @@ function fromServer(sp: any, total: number): SavedProgress | null {
   if (!sp || sp.total !== total) return null
   const ts = Date.parse(sp.saved_at ?? '')
   if (!Number.isFinite(ts) || Date.now() - ts > PROGRESS_TTL_MS) return null
-  if (typeof sp.index !== 'number' || sp.index < 0 || sp.index >= total) return null
+  const adaptive: AdaptiveLessonState | undefined =
+    sp.adaptive && Array.isArray(sp.adaptive.insertions) ? sp.adaptive : undefined
+  const inserted = (adaptive?.insertions ?? []).reduce((n, x) => n + (x.scenes?.length ?? 0), 0)
+  if (typeof sp.index !== 'number' || sp.index < 0 || sp.index >= total + inserted) return null
   return {
     index: sp.index,
     maxReached: sp.max_reached ?? sp.index,
@@ -197,11 +250,12 @@ function fromServer(sp: any, total: number): SavedProgress | null {
     achievedRefs: Array.isArray(sp.achieved_refs) ? sp.achieved_refs : [],
     total,
     ts,
+    adaptive,
   }
 }
 
 export function LessonPlayer({
-  scenes,
+  scenes: baseScenes,
   subject = '',
   topic: topicProp = '',
   planId = '',
@@ -212,13 +266,22 @@ export function LessonPlayer({
   serverProgress,
   onSaveProgress,
   remediation,
+  adaptive: adaptiveEnabled = false,
 }: LessonPlayerProps) {
   const topic = formatTopicTitle(topicProp)
+  // Adaptive router state. Scenes it inserts (re-explain + fresh re-check)
+  // are spliced into the generated list; everything else indexes `scenes`.
+  const [adaptive, setAdaptive] = useState<AdaptiveLessonState>(EMPTY_ADAPTIVE)
+  const scenes = useMemo(() => applyInsertions(baseScenes, adaptive.insertions), [baseScenes, adaptive.insertions])
+  const routerOn = adaptiveEnabled && !!planId
+  const [decision, setDecision] = useState<{ at: number; d: RouterDecision } | null>(null)
+  const [routerBusy, setRouterBusy] = useState(false)
+  const openStartedLesson = useOpenStartedLesson()
   const [currentIndex, setCurrentIndex] = useState(0)
   const [completing, setCompleting]     = useState(false)
   const [audioPlaying, setAudioPlaying] = useState(false)
   const [animKey, setAnimKey]           = useState(0)
-  const [sceneReady, setSceneReady]     = useState(() => !requiresGate(scenes[0]))
+  const [sceneReady, setSceneReady]     = useState(() => !requiresGate(baseScenes[0]))
   const [probeCorrectAt, setProbeCorrectAt] = useState<Set<number>>(new Set())
   const [initialMisconception, setInitialMisconception] = useState<string | null>(null)
   const [achievedRefs, setAchievedRefs] = useState<string[]>([])
@@ -235,6 +298,12 @@ export function LessonPlayer({
   // choice later in the session.
   useEffect(() => {
     if (window.innerWidth < 768) setSidebarOpen(false)
+  }, [])
+  // Lift the Focus dock's default corner above the Back/Next bar (h-16).
+  useEffect(() => {
+    const root = document.documentElement
+    root.style.setProperty('--focus-dock-offset', '64px')
+    return () => { root.style.removeProperty('--focus-dock-offset') }
   }, [])
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
@@ -274,8 +343,8 @@ export function LessonPlayer({
   useEffect(() => {
     // Whichever of the device-local and server snapshots is newer wins, so
     // resuming works both after a refresh here and after switching devices.
-    const local  = readProgress(planId, scenes.length)
-    const remote = fromServer(serverProgress, scenes.length)
+    const local  = readProgress(planId, baseScenes.length)
+    const remote = fromServer(serverProgress, baseScenes.length)
     const saved  = local && remote ? (remote.ts > local.ts ? remote : local) : (local ?? remote)
     if (saved && saved.index > 0) {
       setCurrentIndex(saved.index)
@@ -286,7 +355,9 @@ export function LessonPlayer({
       setProbeCorrectAt(new Set(saved.probeCorrectAt))
       setInitialMisconception(saved.initialMisconception)
       setAchievedRefs(saved.achievedRefs)
-      setSceneReady(!requiresGate(scenes[saved.index]))
+      const restoredAdaptive = saved.adaptive ?? EMPTY_ADAPTIVE
+      setAdaptive(restoredAdaptive)
+      setSceneReady(!requiresGate(applyInsertions(baseScenes, restoredAdaptive.insertions)[saved.index]))
       setResumed(true)
     }
     try { if (localStorage.getItem('lesson_autoplay') === 'off') setAutoplay(false) } catch {}
@@ -306,12 +377,13 @@ export function LessonPlayer({
         probeCorrectAt: Array.from(probeCorrectAt),
         initialMisconception,
         achievedRefs,
-        total: scenes.length,
+        total: baseScenes.length,
         ts: Date.now(),
+        adaptive,
       }
       localStorage.setItem(progressKey(planId), JSON.stringify(snapshot))
     } catch {}
-  }, [progressLoaded, planId, currentIndex, maxReached, sceneResponses, probeCorrectAt, initialMisconception, achievedRefs, scenes.length])
+  }, [progressLoaded, planId, currentIndex, maxReached, sceneResponses, probeCorrectAt, initialMisconception, achievedRefs, baseScenes.length, adaptive])
 
   // Mirror to the server (debounced) so the position follows the student across
   // devices. Skipped until restore has run, and while still on step 0 with no
@@ -323,22 +395,24 @@ export function LessonPlayer({
       onSaveProgress({
         index: currentIndex,
         max_reached: maxReached,
-        total: scenes.length,
+        total: baseScenes.length,
         scene_responses: sceneResponses,
         probe_correct_at: Array.from(probeCorrectAt),
         initial_misconception: initialMisconception,
         achieved_refs: achievedRefs,
+        ...(adaptive.insertions.length || adaptive.reexplains ? { adaptive } : {}),
       })
     }, 1500)
     return () => clearTimeout(t)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progressLoaded, currentIndex, maxReached, sceneResponses, probeCorrectAt, initialMisconception, achievedRefs])
+  }, [progressLoaded, currentIndex, maxReached, sceneResponses, probeCorrectAt, initialMisconception, achievedRefs, adaptive])
 
   function startOver() {
     clearProgress(planId)
     setCurrentIndex(0); setMaxReached(0); setSceneResponses([])
     setProbeCorrectAt(new Set()); setInitialMisconception(null); setAchievedRefs([])
-    setSceneReady(!requiresGate(scenes[0])); setAnimKey((k) => k + 1)
+    setAdaptive(EMPTY_ADAPTIVE); setDecision(null)
+    setSceneReady(!requiresGate(baseScenes[0])); setAnimKey((k) => k + 1)
     setResumed(false)
   }
 
@@ -388,6 +462,99 @@ export function LessonPlayer({
       setInitialMisconception(selectedText)
     }
     setSceneResponses((prev) => [...prev, { type: 'probe', correct, sceneIndex: currentIndex }])
+    // Stage 0 — prerequisite check. Only on the lesson's first probe.
+    const firstProbe = scenes.findIndex((s) => s?.type === 'probe')
+    if (routerOn && currentIndex === firstProbe) {
+      const at = currentIndex
+      void routerPrereqCheck(planId, correct)
+        .then((d) => { if (d && d.action !== 'continue') setDecision({ at, d }) })
+        .catch(() => {})
+    }
+  }
+
+  // Stage 5 — mastery check. Records the outcome against the representation
+  // that explained the concept, then asks the router what happens next.
+  function handleOutcomesAchieved(refs: string[], score?: { correct: number; total: number }) {
+    const clean = refs.filter(Boolean)
+    const recheck = !!scene?.adaptive_recheck
+    setAchievedRefs((prev) => (recheck ? Array.from(new Set([...prev, ...clean])) : clean))
+    if (!routerOn || !score || score.total === 0) return
+    const passed = score.correct / score.total >= MASTERY_PASS_RATIO
+    const at = currentIndex
+    const representation_used = representationBefore(scenes, at)
+    void routerMasteryCheck(planId, {
+      passed,
+      representation_used,
+      tried: Array.from(new Set([...adaptive.tried, representation_used])) as Representation[],
+      reexplains_so_far: adaptive.reexplains,
+      tier_used: adaptive.tier_used,
+    })
+      .then((d) => {
+        if (!d) return
+        setAdaptive((a) => ({
+          ...a,
+          tried: Array.from(new Set([...a.tried, representation_used])),
+          ...(d.action === 'escalate' ? { tier_used: d.tier } : {}),
+        }))
+        if (d.action !== 'continue') setDecision({ at, d })
+      })
+      .catch(() => {})
+  }
+
+  async function handleReExplain() {
+    if (!decision || decision.d.action !== 're_explain') return
+    const at = decision.at
+    const items: any[] = scenes[at]?.content?.items ?? []
+    setRouterBusy(true)
+    try {
+      const res = await routerReExplain(planId, {
+        representation: decision.d.representation,
+        misconception: initialMisconception,
+        outcomes: items
+          .filter((it) => it?.outcome)
+          .slice(0, 3)
+          .map((it) => ({ outcome: String(it.outcome), curriculum_ref: String(it.curriculum_ref ?? '') })),
+      })
+      if (!res?.scenes?.length) { toast.error("Couldn't prepare that just now — try asking for help instead."); return }
+      setAdaptive((a) => ({
+        ...a,
+        reexplains: a.reexplains + 1,
+        insertions: [...a.insertions, { after: at, scenes: res.scenes }],
+      }))
+      setDecision(null)
+      // The inserted scenes sit right after the check; move onto the first.
+      setCurrentIndex(at + 1)
+      // Insertion shifts everything after the check down by the inserted count.
+      setMaxReached((m) => (m > at ? m + res.scenes.length : at + 1))
+      setSceneReady(!requiresGate(res.scenes[0]))
+      setAnimKey((k) => k + 1)
+    } catch {
+      toast.error("Couldn't prepare that just now — try asking for help instead.")
+    } finally {
+      setRouterBusy(false)
+    }
+  }
+
+  function handleSkipToApply() {
+    if (!decision) return
+    const to = applyIndexAfter(scenes, decision.at)
+    setDecision(null)
+    setMaxReached((m) => Math.max(m, to))
+    setCurrentIndex(to)
+    setSceneReady(!requiresGate(scenes[to]))
+    setAnimKey((k) => k + 1)
+  }
+
+  async function handleFoundation(foundationTopic: string) {
+    setRouterBusy(true)
+    try {
+      const { data, error } = await initiateFreeStudyPlan(subject, foundationTopic)
+      if (error) { toast.error(error.message); return }
+      // This lesson's place is saved, so the learner can come straight back.
+      openStartedLesson(data as any, { readyMessage: 'Foundation lesson ready' })
+    } finally {
+      setRouterBusy(false)
+    }
   }
 
   // Generic capture path for every other scored/engagement scene — without this,
@@ -640,10 +807,25 @@ export function LessonPlayer({
                 {scene.type === 'phenomenon_story'        && <ScenePhenomenon            scene={scene} onReady={() => setSceneReady(true)} onResponse={handleSceneResponse} />}
                 {scene.type === 'retrieval_flash'         && <SceneRetrievalFlash        scene={scene} onReady={() => setSceneReady(true)} onResponse={handleSceneResponse} />}
                 {scene.type === 'outcomes_intro'          && <SceneOutcomesIntro         scene={scene} />}
-                {scene.type === 'outcomes_check'          && <SceneOutcomesCheck         scene={scene} onReady={() => setSceneReady(true)} onOutcomesAchieved={setAchievedRefs} />}
+                {scene.type === 'outcomes_check'          && <SceneOutcomesCheck         scene={scene} onReady={() => setSceneReady(true)} onOutcomesAchieved={handleOutcomesAchieved} />}
+                {scene.type === 're_explain'              && <SceneReExplain             scene={scene} />}
                 {scene.type === 'interactive'             && <SceneInteractive           scene={scene} onReady={() => setSceneReady(true)} onResponse={handleSceneResponse} />}
                 {!KNOWN_TYPES.has(scene.type)             && <SceneUnknown               scene={scene} onReady={() => setSceneReady(true)} />}
               </>
+            )}
+
+            {/* Adaptive router decision for this gate (offer, never a forced jump). */}
+            {decision && decision.at === currentIndex && (
+              <AdaptiveDecisionCard
+                decision={decision.d}
+                busy={routerBusy}
+                topic={topicProp}
+                askTracyPrompt={askTracyPrompt}
+                onSkipToApply={handleSkipToApply}
+                onFoundation={handleFoundation}
+                onReExplain={handleReExplain}
+                onDismiss={() => setDecision(null)}
+              />
             )}
 
             {/* In-lesson help — appears only after a wrong answer on this step.

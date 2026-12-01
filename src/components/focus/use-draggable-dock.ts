@@ -210,7 +210,10 @@ export function useDraggableDock() {
   // ── Layout derived from the position ────────────────────────────────────
   // null position (or not measured yet) → the original bottom-right corner.
   const ready = pos !== null && viewport.w > 0 && pill.w > 0
-  let containerStyle: CSSProperties = { right: 16, bottom: 16 }
+  // --focus-dock-offset lets a page with a bottom action bar (the lesson
+  // player's Back/Next row) lift the default corner above it, so the dock
+  // never covers a primary button. A dragged position is left alone.
+  let containerStyle: CSSProperties = { right: 16, bottom: 'calc(16px + var(--focus-dock-offset, 0px))' }
   let fromTop = false
   let fromLeft = false
   let panelMaxHeight = viewport.h ? viewport.h - pill.h - 16 - GAP - MARGIN : undefined
