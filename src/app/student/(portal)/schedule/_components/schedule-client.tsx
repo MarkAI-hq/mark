@@ -922,7 +922,7 @@ export function ScheduleClient({
                   Once a scheme of work is set up, your paced timetable appears here. In the meantime, you can still study any topic.
                 </p>
                 <Button asChild size="sm" className="gap-1 bg-gold hover:bg-gold/90 text-gold-foreground">
-                  <Link href="/student/subjects"><Sparkles className="h-3.5 w-3.5" />Study freely</Link>
+                  <Link href="/student/dashboard#subjects"><Sparkles className="h-3.5 w-3.5" />Study freely</Link>
                 </Button>
               </CardContent>
             </Card>

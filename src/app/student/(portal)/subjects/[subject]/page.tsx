@@ -76,9 +76,9 @@ export default async function SubjectDetailPage({ params }: Props) {
     <div className="space-y-5 animate-fade-up">
       {/* Header */}
       <div className="flex items-start gap-3">
-        <Link href="/student/subjects">
+        <Link href="/student/dashboard#subjects">
           <Button variant="ghost" size="sm" className="-ml-2 gap-1.5 text-muted-foreground">
-            <ArrowLeft className="h-4 w-4" /> Subjects
+            <ArrowLeft className="h-4 w-4" /> My subjects
           </Button>
         </Link>
       </div>

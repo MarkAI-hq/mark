@@ -35,6 +35,8 @@ import { formatTopicTitle } from '@/lib/utils'
 import { FoundationNote, remediationOf } from '@/components/students/foundation-note'
 import { FocusWeekCard } from '@/components/focus/focus-week-card'
 import { DailyGoalCard } from '@/components/students/daily-goal-card'
+import { SubjectsOverview } from '@/components/students/subjects-overview'
+import type { SchemeOfWork } from '@/lib/actions/scheme-of-work'
 import { groupByTopic, formatWeekSpan } from '@/lib/topic-groups'
 
 const LESSON_TYPE_CONFIG: Record<string, { label: string; color: string }> = {
@@ -60,6 +62,7 @@ interface Props {
   subjectProgress?:    SubjectProgress[]
   predictions?:        StudentPrediction[]
   currentWeekEntries?: any[]
+  sow?:                SchemeOfWork | null
   nextAction?:         NextAction | null
   classId?:            string | null // <-- Gating prop passed from dashboard page
   /** True when class-lookup itself failed (outage), not that the student
@@ -84,7 +87,7 @@ const statusColor: Record<string, string> = {
 }
 
 export function StudentDashboardClient({
-  user, analytics, currentProfile, submissions, examHistory, tools, studyPlans = [], streak = 0, socialProof, subjectProgress = [], predictions = [], currentWeekEntries = [], nextAction = null, classId, classFetchFailed, tourTrigger = null,
+  user, analytics, currentProfile, submissions, examHistory, tools, studyPlans = [], streak = 0, socialProof, subjectProgress = [], predictions = [], currentWeekEntries = [], sow = null, nextAction = null, classId, classFetchFailed, tourTrigger = null,
 }: Props) {
   // ── Client-Side Local State ────────────────────────────────────────────────
   const [dataSaver, setDataSaver] = useState(false)
@@ -519,45 +522,14 @@ export function StudentDashboardClient({
         </div>
       )}
 
-      {/* ── Subject progress bars ────────────────────────────────────── */}
-      {subjectProgress.length > 0 && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-gold" />
-              Subject Progress
-            </CardTitle>
-            <CardDescription>Average score per subject across all assessments</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {subjectProgress.map((s) => (
-              <div key={s.subject} className="space-y-1">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="font-medium text-foreground">{s.subject}</span>
-                  <span className={`text-xs font-semibold ${
-                    s.mastery_label === 'strong'     ? 'text-emerald-600' :
-                    s.mastery_label === 'developing' ? 'text-amber-600'   :
-                    s.mastery_label === 'at_risk'    ? 'text-orange-600'  : 'text-rose-600'
-                  }`}>
-                    {s.avg_percentage}%
-                  </span>
-                </div>
-                <div className="relative h-2 bg-muted rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      s.mastery_label === 'strong'     ? 'bg-emerald-500' :
-                      s.mastery_label === 'developing' ? 'bg-amber-400'   :
-                      s.mastery_label === 'at_risk'    ? 'bg-orange-500'  : 'bg-rose-600'
-                    }`}
-                    style={{ width: `${s.avg_percentage}%` }}
-                  />
-                </div>
-                <p className="text-[11px] text-muted-foreground">{s.assessment_count} assessment{s.assessment_count !== 1 ? 's' : ''}</p>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
+      {/* ── My Subjects (replaced the standalone /student/subjects page) ── */}
+      <SubjectsOverview
+        subjectProgress={subjectProgress}
+        studyPlans={studyPlans}
+        predictions={predictions}
+        sow={sow}
+        currentWeekEntries={currentWeekEntries}
+      />
 
       {/* ── Score history chart ───────────────────────────────────────── */}
       {chartData.length > 0 && (
@@ -829,7 +801,7 @@ export function StudentDashboardClient({
             </div>
             <div className="min-w-0">
               <p className="text-sm font-medium text-muted-foreground">Assessment results appear here once your teacher grades your first assignment</p>
-              <Link href="/student/subjects" className="text-xs text-gold hover:underline mt-0.5 inline-block">
+              <Link href="/student/dashboard#subjects" className="text-xs text-gold hover:underline mt-0.5 inline-block">
                 Go study a subject now →
               </Link>
             </div>

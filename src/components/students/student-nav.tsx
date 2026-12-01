@@ -4,7 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
-  GraduationCap, LogOut, BookOpenCheck, LayoutDashboard, Award, Users,
+  GraduationCap, LogOut, LayoutDashboard, Award, Users,
   ArrowRightLeft, FileCheck, Gift, Library, CalendarDays, TrendingUp,
   Sparkles, MoreHorizontal,
 } from 'lucide-react'
@@ -51,7 +51,6 @@ export function StudentNav({ user }: StudentNavProps) {
 
   const primaryLinks = [
     { href: '/student/dashboard',  label: 'Home',      icon: LayoutDashboard },
-    { href: '/student/subjects',   label: 'Subjects',  icon: BookOpenCheck },
     { href: '/student/schedule',   label: 'Schedule',  icon: CalendarDays },
     { href: '/student/tracy',      label: 'Tracy',     icon: Sparkles },
     { href: '/student/school',     label: 'My School', icon: Users,        hideForMarketplace: true },

@@ -120,7 +120,7 @@ export function SchoolClient({ user, classmatesData, socialProof, extras, enroll
         </div>
 
         <Button asChild className="w-full bg-gold hover:bg-gold/90 text-gold-foreground">
-          <Link href="/student/subjects">Browse subjects to study</Link>
+          <Link href="/student/dashboard#subjects">Browse subjects to study</Link>
         </Button>
       </div>
     )

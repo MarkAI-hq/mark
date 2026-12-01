@@ -521,7 +521,7 @@ export function StudyPlansClient({ user, initialPlans, gradebook, suggestion, er
     })
   }, [gradebook])
 
-  // Curriculum-authoritative — matches subjects-client.tsx's pattern: prefer
+  // Curriculum-authoritative — matches subjects-overview.tsx's pattern: prefer
   // the student's active SchemeOfWork's own subject over a free-typed one,
   // so a generated plan always matches a subject that actually exists in
   // the curriculum (a mismatched free-text subject/topic is what produced

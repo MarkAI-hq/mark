@@ -62,9 +62,9 @@ function candidateSteps(assistant: string) {
       group: TOUR_GROUP,
     },
     {
-      target: 'a[href="/student/subjects"]',
-      title: 'Browse by subject',
-      content: 'Every subject you\'re enrolled in, with your mastery level at a glance.',
+      target: '[data-tour="subjects"]',
+      title: 'Your subjects',
+      content: "Every subject you're enrolled in, with your mastery level at a glance — tap one for its topics, or start a lesson right here.",
       order: 2,
       group: TOUR_GROUP,
     },
