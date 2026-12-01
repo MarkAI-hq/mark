@@ -11,7 +11,9 @@ import {
 import { selfInitiateFromEntry } from '@/lib/actions/study-plans'
 import { ReportCard } from '@/components/report-card/report-card'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { DataTable } from '@/components/ui/data-table'
+import { DataTable, RowExpandToggle } from '@/components/ui/data-table'
+import { groupByTopic } from '@/lib/topic-groups'
+import { WeekSpanBar } from '@/components/students/week-span-bar'
 import type {
   GradebookResponse, SubjectGradebook, NcdcLevel, GradeBand, GradingScale,
   TriangulationCategory, GradebookTopic,
@@ -273,20 +275,26 @@ function TopicList({ topics }: { topics: SubjectGradebook['topics'] }) {
     }
   }
 
-  const columns: ColumnDef<GradebookTopic>[] = [
+  // One row per topic (a topic taught across weeks used to repeat per week);
+  // status = least-achieved week, the action starts the first unmastered week.
+  const RANK: Record<string, number> = { none: 0, some: 1, all: 2 }
+  const groups = groupByTopic(topics, { subject: () => '', topic: (t) => t.topic, week: (t) => t.week_number })
+  type G = (typeof groups)[number]
+  const totalWeeks = Math.max(...topics.map((t) => t.week_number), 1)
+  const worst = (g: G) => [...g.items].sort((a, b) => (RANK[a.achievement] ?? 0) - (RANK[b.achievement] ?? 0))[0]
+  const next = (g: G) =>
+    [...g.items].sort((a, b) => a.week_number - b.week_number).find((t) => t.achievement !== 'all') ?? null
+
+  const columns: ColumnDef<G>[] = [
     {
-      id: 'week',
-      header: 'Week',
-      accessorFn: (t) => t.week_number,
-      cell: ({ getValue }) => <span className="text-xs text-muted-foreground tabular-nums">W{getValue<number>()}</span>,
-    },
-    {
-      accessorKey: 'topic',
+      id: 'topic',
       header: 'Topic',
+      accessorFn: (g) => g.topic,
       cell: ({ row }) => {
-        const t = row.original
+        const t = worst(row.original)
         return (
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <RowExpandToggle row={row} />
             {t.achievement === 'all' ? (
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
             ) : t.achievement === 'some' ? (
@@ -294,7 +302,7 @@ function TopicList({ topics }: { topics: SubjectGradebook['topics'] }) {
             ) : (
               <Circle className="h-3.5 w-3.5 text-muted-foreground/40 shrink-0" />
             )}
-            <span className="text-sm truncate">{formatTopicTitle(t.topic)}</span>
+            <span className="text-sm truncate">{formatTopicTitle(row.original.topic)}</span>
             {(t.requirement_statement || t.exam_weight_pct != null) && (
               <TopicRequirementInfo topic={t} />
             )}
@@ -303,12 +311,18 @@ function TopicList({ topics }: { topics: SubjectGradebook['topics'] }) {
       },
     },
     {
+      id: 'week',
+      header: 'Weeks',
+      accessorFn: (g) => g.weeks[0] ?? 0,
+      cell: ({ row }) => <WeekSpanBar weeks={row.original.weeks} totalWeeks={totalWeeks} />,
+    },
+    {
       id: 'achievement',
       header: 'Status',
-      accessorFn: (t) => t.achievement,
+      accessorFn: (g) => worst(g).achievement,
       cell: ({ row }) => (
-        <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded-full whitespace-nowrap ${ncdcColor(row.original.achievement)}`}>
-          {ncdcLabel(row.original.achievement)}
+        <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded-full whitespace-nowrap ${ncdcColor(worst(row.original).achievement)}`}>
+          {ncdcLabel(worst(row.original).achievement)}
         </span>
       ),
     },
@@ -316,30 +330,50 @@ function TopicList({ topics }: { topics: SubjectGradebook['topics'] }) {
       id: 'actions',
       header: '',
       cell: ({ row }) => {
-        const t = row.original
-        if (t.achievement === 'all') return null
-        return (
-          <button
-            onClick={() => handleStart(t.sow_entry_id)}
-            disabled={starting === t.sow_entry_id}
-            className="text-[11px] font-semibold text-[#c9a03c] dark:text-[#e6bc5a] hover:underline disabled:opacity-50 whitespace-nowrap"
-          >
-            {starting === t.sow_entry_id
-              ? 'Loading…'
-              : t.has_plan
-                ? 'Continue →'
-                : 'Start lesson →'}
-          </button>
-        )
+        const t = next(row.original)
+        if (!t) return null
+        return startButton(t)
       },
     },
   ]
 
+  function startButton(t: GradebookTopic) {
+    return (
+      <button
+        onClick={() => handleStart(t.sow_entry_id)}
+        disabled={starting === t.sow_entry_id}
+        className="text-[11px] font-semibold text-[#c9a03c] dark:text-[#e6bc5a] hover:underline disabled:opacity-50 whitespace-nowrap"
+      >
+        {starting === t.sow_entry_id
+          ? 'Loading…'
+          : t.has_plan
+            ? 'Continue →'
+            : 'Start lesson →'}
+      </button>
+    )
+  }
+
   return (
     <DataTable
       columns={columns}
-      data={topics}
+      data={groups}
       filter={{ prompt: 'Search topics...', column: 'topic' }}
+      renderExpanded={(g) =>
+        g.items.length > 1 ? (
+          <ul className="divide-y divide-border/50">
+            {[...g.items].sort((a, b) => a.week_number - b.week_number).map((t) => (
+              <li key={t.entry_id} className="flex items-center gap-3 px-12 py-2">
+                <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">Wk {t.week_number}</span>
+                <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded-full whitespace-nowrap ${ncdcColor(t.achievement)}`}>
+                  {ncdcLabel(t.achievement)}
+                </span>
+                <span className="flex-1" />
+                {t.achievement !== 'all' && startButton(t)}
+              </li>
+            ))}
+          </ul>
+        ) : null
+      }
     />
   )
 }

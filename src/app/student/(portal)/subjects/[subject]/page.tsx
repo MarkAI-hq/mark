@@ -17,6 +17,7 @@ import {
 import { formatTopicTitle } from '@/lib/utils'
 import { CompletedPlansTable } from '@/components/students/completed-plans-table'
 import { PendingPlansTable } from '@/components/students/pending-plans-table'
+import { groupByTopic, formatWeekSpan } from '@/lib/topic-groups'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 interface Props {
@@ -56,7 +57,15 @@ export default async function SubjectDetailPage({ params }: Props) {
   const progress   = progressList.find((s: any) => s.subject === subject)
   const prediction = predictions.find((p: any) => p.subject === subject)
   const subjectPlans = plans.filter((p: any) => p.subject === subject)
-  const sowEntries = (sowData.currentWeekEntries ?? []).filter((e: any) => e.subject === subject)
+  // Class schemes don't stamp subject on entries — fall back to the scheme's.
+  const sowEntries = (sowData.currentWeekEntries ?? []).filter(
+    (e: any) => (e.subject ?? sowData.sow?.subject) === subject,
+  )
+  const sowGroups = groupByTopic(sowEntries as any[], {
+    subject: () => subject,
+    topic: (e) => e.topic,
+    week: (e) => e.week_number,
+  })
 
   const pending   = subjectPlans.filter((p: any) => p.status === 'pending' || p.status === 'sent')
   const completed = subjectPlans.filter((p: any) => p.status === 'completed')
@@ -67,9 +76,9 @@ export default async function SubjectDetailPage({ params }: Props) {
     <div className="space-y-5 animate-fade-up">
       {/* Header */}
       <div className="flex items-start gap-3">
-        <Link href="/student/subjects">
+        <Link href="/student/dashboard#subjects">
           <Button variant="ghost" size="sm" className="-ml-2 gap-1.5 text-muted-foreground">
-            <ArrowLeft className="h-4 w-4" /> Subjects
+            <ArrowLeft className="h-4 w-4" /> My subjects
           </Button>
         </Link>
       </div>
@@ -155,27 +164,32 @@ export default async function SubjectDetailPage({ params }: Props) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {sowEntries.map((entry: any) => (
-                  <TableRow key={entry.id}>
-                    <TableCell className="text-sm font-medium">
-                      <div className="flex items-center gap-2">
-                        {entry.is_delivered
-                          ? <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
-                          : <AlertCircle className="h-4 w-4 text-amber-400 shrink-0" />
-                        }
-                        {formatTopicTitle(entry.topic)}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">Week {entry.week_number}</TableCell>
-                    <TableCell>
-                      {entry.is_delivered && (
-                        <Badge variant="outline" className="text-[11px] text-emerald-600 border-emerald-200">
-                          Delivered
-                        </Badge>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {sowGroups.map((g) => {
+                  const taught = g.items.filter((e: any) => e.is_delivered).length
+                  return (
+                    <TableRow key={g.key}>
+                      <TableCell className="text-sm font-medium">
+                        <div className="flex items-center gap-2">
+                          {taught === g.items.length
+                            ? <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+                            : <AlertCircle className="h-4 w-4 text-amber-400 shrink-0" />
+                          }
+                          {formatTopicTitle(g.topic)}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap">{formatWeekSpan(g.weeks, 'Week')}</TableCell>
+                      <TableCell>
+                        {taught === g.items.length ? (
+                          <Badge variant="outline" className="text-[11px] text-emerald-600 border-emerald-200">
+                            Delivered
+                          </Badge>
+                        ) : taught > 0 ? (
+                          <span className="text-[11px] text-muted-foreground">{taught} of {g.items.length} taught</span>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
               </TableBody>
             </Table>
           </div>

@@ -112,7 +112,8 @@ export default async function StudentDashboardPage({ searchParams }: Props) {
       socialProof={socialProof}
       subjectProgress={subjectProgress}
       predictions={predictions}
-      currentWeekEntries={sowData.currentWeekEntries}
+      currentWeekEntries={(sowData.currentWeekEntries ?? []).map((e: any) => ({ ...e, subject: e.subject ?? sowData.sow?.subject ?? null }))}
+      sow={sowData.sow}
       nextAction={nextAction}
       classId={sowData.classId}
       tourTrigger={tourTrigger}

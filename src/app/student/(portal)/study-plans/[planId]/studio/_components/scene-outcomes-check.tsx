@@ -17,7 +17,8 @@ interface OutcomesCheckItem {
 interface Props {
   scene: any
   onReady: () => void
-  onOutcomesAchieved: (achievedRefs: string[]) => void
+  /** score: correct answers out of total — used by the adaptive router's mastery check. */
+  onOutcomesAchieved: (achievedRefs: string[], score: { correct: number; total: number }) => void
 }
 
 export function SceneOutcomesCheck({ scene, onReady, onOutcomesAchieved }: Props) {
@@ -41,13 +42,15 @@ export function SceneOutcomesCheck({ scene, onReady, onOutcomesAchieved }: Props
   function handleSubmit() {
     if (!allAnswered || submitted) return
     const achievedRefs: string[] = []
+    let correct = 0
     for (let i = 0; i < items.length; i++) {
-      if (answers[i] === items[i].correct && items[i].curriculum_ref) {
-        achievedRefs.push(items[i].curriculum_ref)
+      if (answers[i] === items[i].correct) {
+        correct++
+        if (items[i].curriculum_ref) achievedRefs.push(items[i].curriculum_ref)
       }
     }
     setSubmitted(true)
-    onOutcomesAchieved(achievedRefs)
+    onOutcomesAchieved(achievedRefs, { correct, total: items.length })
     onReady()
   }
 

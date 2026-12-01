@@ -4,6 +4,7 @@
 
 import { useState, useTransition, useEffect, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
+import { useOpenStartedLesson } from '@/hooks/use-open-started-lesson'
 import type { ColumnDef } from '@tanstack/react-table'
 import {
   BookOpen, CheckCircle2, Clock, ChevronRight, Sparkles,
@@ -21,9 +22,12 @@ import { Label }  from '@/components/ui/label'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { DataTable } from '@/components/ui/data-table'
+import { DataTable, RowExpandToggle } from '@/components/ui/data-table'
+import { groupByTopic } from '@/lib/topic-groups'
+import { WeekSpanBar } from '@/components/students/week-span-bar'
 import { CompletedPlansTable } from '@/components/students/completed-plans-table'
 import { PendingPlansTable } from '@/components/students/pending-plans-table'
+import { ReviewListCard } from '@/components/students/review-list-card'
 
 import {
   checkInStudySession, selfInitiateFromEntry,
@@ -147,6 +151,11 @@ function ReviewStrip({ plans, onStudio }: { plans: StudyPlan[]; onStudio: (planI
       return isToday(d) || isPast(d)
     })
     .sort((a, b) => (a.next_review_date ?? '').localeCompare(b.next_review_date ?? ''))
+    // One review per subject + topic (the most overdue) — several completed
+    // lessons on a topic otherwise list the same review more than once.
+    .filter((p, i, all) =>
+      all.findIndex((q) => q.subject.toLowerCase() === p.subject.toLowerCase() && q.topic.toLowerCase() === p.topic.toLowerCase()) === i,
+    )
 
   if (due.length === 0) return null
 
@@ -203,6 +212,8 @@ function ReviewStrip({ plans, onStudio }: { plans: StudyPlan[]; onStudio: (planI
 
 // ── SoW ribbon ────────────────────────────────────────────────────────────────
 
+const ACHIEVEMENT_RANK: Record<string, number> = { none: 0, some: 1, all: 2 }
+
 function SowRibbon({
   topics, onStartTopic, pendingTopicId,
 }: {
@@ -211,22 +222,31 @@ function SowRibbon({
   pendingTopicId: string | null
 }) {
   if (topics.length === 0) return null
-  const ordered = [...topics].sort((a, b) => a.week_number - b.week_number)
+  // One row per topic with its week span on a term track (topics run over
+  // several weeks); status is the least-achieved week, and "Open" starts the
+  // first week not yet mastered. Expand to see/open a specific week.
+  const groups = groupByTopic(topics, {
+    subject: () => '',
+    topic: (t) => t.topic,
+    week: (t) => t.week_number,
+  })
+  type G = (typeof groups)[number]
+  const totalWeeks = Math.max(...topics.map((t) => t.week_number), 1)
+  const worst = (g: G) =>
+    [...g.items].sort((a, b) => (ACHIEVEMENT_RANK[a.achievement] ?? 0) - (ACHIEVEMENT_RANK[b.achievement] ?? 0))[0]
+  const next = (g: G) =>
+    [...g.items].sort((a, b) => a.week_number - b.week_number).find((t) => t.achievement !== 'all') ?? g.items[0]
 
-  const columns: ColumnDef<GradebookTopic>[] = [
+  const columns: ColumnDef<G>[] = [
     {
-      id: 'week',
-      header: 'Week',
-      accessorFn: (t) => t.week_number,
-      cell: ({ getValue }) => <span className="text-xs text-muted-foreground tabular-nums">W{getValue<number>()}</span>,
-    },
-    {
-      accessorKey: 'topic',
+      id: 'topic',
       header: 'Topic',
+      accessorFn: (g) => g.topic,
       cell: ({ row }) => {
-        const style = ACHIEVEMENT_STYLE[row.original.achievement] ?? ACHIEVEMENT_STYLE.none
+        const style = ACHIEVEMENT_STYLE[worst(row.original).achievement] ?? ACHIEVEMENT_STYLE.none
         return (
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <RowExpandToggle row={row} />
             <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${style.dot}`} />
             <span className="text-sm truncate">{formatTopicTitle(row.original.topic)}</span>
           </div>
@@ -234,25 +254,38 @@ function SowRibbon({
       },
     },
     {
+      id: 'week',
+      header: 'Weeks',
+      accessorFn: (g) => g.weeks[0] ?? 0,
+      cell: ({ row }) => <WeekSpanBar weeks={row.original.weeks} totalWeeks={totalWeeks} />,
+    },
+    {
       id: 'status',
       header: 'Status',
-      accessorFn: (t) => t.achievement,
+      accessorFn: (g) => worst(g).achievement,
       cell: ({ row }) => {
-        const style = ACHIEVEMENT_STYLE[row.original.achievement] ?? ACHIEVEMENT_STYLE.none
-        return <span className="text-xs text-muted-foreground">{style.label}</span>
+        const g = row.original
+        const done = g.items.filter((t) => t.achievement === 'all').length
+        const style = ACHIEVEMENT_STYLE[worst(g).achievement] ?? ACHIEVEMENT_STYLE.none
+        return (
+          <span className="text-xs text-muted-foreground">
+            {g.items.length > 1 && done > 0 && done < g.items.length ? `${done} of ${g.items.length} mastered` : style.label}
+          </span>
+        )
       },
     },
     {
       id: 'actions',
       header: '',
       cell: ({ row }) => {
-        const busy = pendingTopicId === row.original.entry_id
+        const t = next(row.original)
+        const busy = pendingTopicId === t.entry_id
         return (
           <Button
             size="sm"
             variant="ghost"
             className="h-7 gap-1 text-xs text-muted-foreground hover:text-gold"
-            onClick={() => onStartTopic(row.original)}
+            onClick={() => onStartTopic(t)}
             disabled={busy}
           >
             {busy
@@ -268,8 +301,33 @@ function SowRibbon({
   return (
     <DataTable
       columns={columns}
-      data={ordered}
+      data={groups}
       filter={{ prompt: 'Search topics...', column: 'topic' }}
+      renderExpanded={(g) =>
+        g.items.length > 1 ? (
+          <ul className="divide-y divide-border/50">
+            {[...g.items].sort((a, b) => a.week_number - b.week_number).map((t) => {
+              const style = ACHIEVEMENT_STYLE[t.achievement] ?? ACHIEVEMENT_STYLE.none
+              const busy = pendingTopicId === t.entry_id
+              return (
+                <li key={t.entry_id} className="flex items-center gap-3 px-12 py-2">
+                  <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">Wk {t.week_number}</span>
+                  <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${style.dot}`} />
+                  <span className="min-w-0 flex-1 text-xs text-muted-foreground">{style.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => onStartTopic(t)}
+                    disabled={busy}
+                    className="text-xs font-medium text-gold hover:underline disabled:opacity-60"
+                  >
+                    {busy ? 'Starting…' : 'Open'}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : null
+      }
     />
   )
 }
@@ -364,10 +422,21 @@ interface Props {
   error: string | null
   classId?: string | null
   sow?: SchemeOfWork | null
+  /** e.g. 'preparing' when the student tried to open a lesson still being checked */
+  notice?: string | null
 }
 
-export function StudyPlansClient({ user, initialPlans, gradebook, suggestion, error, classId, sow }: Props) {
+export function StudyPlansClient({ user, initialPlans, gradebook, suggestion, error, classId, sow, notice }: Props) {
   const router = useRouter()
+  const openStartedLesson = useOpenStartedLesson()
+
+  // One-shot notice from a lesson link that couldn't open. Shown once, then the
+  // query param is dropped so a refresh or back-navigation doesn't bring it
+  // back — it used to sit there permanently, looking like nothing ever changed.
+  const [showNotice, setShowNotice] = useState(notice === 'preparing')
+  useEffect(() => {
+    if (notice === 'preparing') router.replace('/student/study-plans', { scroll: false })
+  }, [notice, router])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const plans = initialPlans
 
@@ -452,7 +521,7 @@ export function StudyPlansClient({ user, initialPlans, gradebook, suggestion, er
     })
   }, [gradebook])
 
-  // Curriculum-authoritative — matches subjects-client.tsx's pattern: prefer
+  // Curriculum-authoritative — matches subjects-overview.tsx's pattern: prefer
   // the student's active SchemeOfWork's own subject over a free-typed one,
   // so a generated plan always matches a subject that actually exists in
   // the curriculum (a mismatched free-text subject/topic is what produced
@@ -535,13 +604,18 @@ export function StudyPlansClient({ user, initialPlans, gradebook, suggestion, er
       if (matchesSuggestion && suggestion) {
         const { data, error: err } = await selfInitiateFromEntry(suggestion.entry.id)
         if (err) { toast.error(err.message); return }
-        if (data?.plan?.id) { toast.success('Study plan created!'); goStudio(data.plan.id) }
+        // The API now reports whether the lesson can open (held lessons used to
+        // dead-end on the "still being prepared" banner).
+        openStartedLesson(
+          data ? { ...data, plan_id: data.plan_id ?? data.plan?.id, ready: data.ready !== false } : null,
+          { readyMessage: 'Lesson ready!' },
+        )
         return
       }
 
       const { data, error: err } = await initiateFreeStudyPlan(freeSub.trim(), freeTopic.trim())
       if (err) { toast.error(err.message); return }
-      if (data?.plan_id) { toast.success('Study plan created!'); goStudio(data.plan_id) }
+      openStartedLesson(data, { readyMessage: 'Lesson ready!' })
     })
   }
 
@@ -735,6 +809,27 @@ export function StudyPlansClient({ user, initialPlans, gradebook, suggestion, er
 
   return (
     <div className="space-y-5 animate-fade-up">
+      {showNotice && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-gold/30 bg-gold/5 px-4 py-3 text-sm text-foreground"
+        >
+          <div className="flex-1">
+            <p className="font-medium">That lesson isn&apos;t open yet.</p>
+            <p className="text-muted-foreground mt-0.5">
+              It&apos;s with your teacher for a quick check against your curriculum, and will show up below once it&apos;s approved. Pick another lesson in the meantime.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowNotice(false)}
+            className="text-muted-foreground hover:text-foreground text-xs font-medium"
+            aria-label="Dismiss"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {/* Header */}
       <div className="space-y-0.5">
         <h1 className="text-xl font-semibold tracking-tight">My Learning</h1>
@@ -789,6 +884,9 @@ export function StudyPlansClient({ user, initialPlans, gradebook, suggestion, er
 
       {/* Spaced-repetition reviews due */}
       <ReviewStrip plans={plans} onStudio={goStudio} />
+
+      {/* The student's own "still tricky" list from end-of-lesson review logs */}
+      <ReviewListCard />
 
       {/* Subject-grouped learning queue */}
       {subjects.length > 0 && (

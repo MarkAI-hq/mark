@@ -2,7 +2,6 @@
 import {
   Sparkles,
   LayoutDashboard,
-  BookOpenCheck,
   BookOpen,
   CalendarDays,
   TrendingUp,
@@ -30,7 +29,6 @@ export interface StudentNavItem {
 export const studentNavItems: StudentNavItem[] = [
   { title: 'Tracy',          href: '/student/tracy',         icon: Sparkles                                  },
   { title: 'Home',           href: '/student/dashboard',     icon: LayoutDashboard                           },
-  { title: 'Subjects',       href: '/student/subjects',      icon: BookOpenCheck                             },
   { title: 'Study Plans',    href: '/student/study-plans',   icon: BookOpen                                  },
   { title: 'Schedule',       href: '/student/schedule',      icon: CalendarDays                              },
   { title: 'Progress',       href: '/student/progress',      icon: TrendingUp                                },

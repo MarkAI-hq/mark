@@ -14,13 +14,162 @@ import {
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
   logStudyMinutes,
+  getRollingSchedule,
+  updateStudentPaceSettings,
   type RollingWindow as RollingWindowData,
   type DailyPlan,
+  type PaceSettings,
 } from '@/lib/actions/study-plans'
 import { formatTopicTitle } from '@/lib/utils'
 
 const QUICK_LOG = [15, 30, 45]
+const HOUR_PRESETS = [3, 5, 8, 12]
+// 0 = Sunday … 6 = Saturday (matches study_days on the API).
+const DAYS = [
+  { n: 1, l: 'Mon' }, { n: 2, l: 'Tue' }, { n: 3, l: 'Wed' }, { n: 4, l: 'Thu' },
+  { n: 5, l: 'Fri' }, { n: 6, l: 'Sat' }, { n: 0, l: 'Sun' },
+]
+
+/**
+ * Set the weekly target in place — no trip to Settings. Saves hours + study
+ * days to pace settings, then reloads the rolling plan so it appears at once.
+ */
+function WeeklyTargetDialog({
+  open,
+  onOpenChange,
+  studentId,
+  paceSettings,
+  initialDays,
+  onSaved,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  studentId: string
+  paceSettings: PaceSettings
+  initialDays: number[]
+  onSaved: (data: RollingWindowData) => void
+}) {
+  const [hours, setHours] = useState<string>(
+    paceSettings.weekly_target_hours != null ? String(paceSettings.weekly_target_hours) : '5',
+  )
+  const [days, setDays] = useState<number[]>(initialDays.length ? initialDays : [1, 2, 3, 4, 5])
+  const [saving, setSaving] = useState(false)
+  const parsed = parseInt(hours, 10)
+  const valid = !Number.isNaN(parsed) && parsed >= 1 && parsed <= 168 && days.length > 0
+  const perDay = valid ? Math.round((parsed * 60) / days.length) : 0
+
+  async function save() {
+    if (!valid || saving) return
+    setSaving(true)
+    try {
+      const { error } = await updateStudentPaceSettings(studentId, {
+        lessons_per_day: paceSettings.lessons_per_day,
+        preferred_reminder_time: paceSettings.preferred_reminder_time,
+        reminder_enabled: paceSettings.reminder_enabled,
+        weekly_target_hours: parsed,
+        study_days: days,
+      })
+      if (error) {
+        toast({ title: 'Could not save your target', description: error.message, variant: 'destructive' })
+        return
+      }
+      const { data } = await getRollingSchedule()
+      if (data) onSaved(data)
+      toast({ title: `Weekly target set: ${parsed}h`, description: `About ${fmt(perDay)} on each study day.` })
+      onOpenChange(false)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Set your weekly target</DialogTitle>
+          <DialogDescription>
+            How many hours a week do you want to study, and on which days?
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Hours per week</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {HOUR_PRESETS.map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => setHours(String(h))}
+                  aria-pressed={parsed === h}
+                  className={`rounded-full border px-3 py-1 text-sm font-medium transition-colors ${
+                    parsed === h ? 'border-gold bg-gold/15 text-gold' : 'hover:border-gold/50'
+                  }`}
+                >
+                  {h}h
+                </button>
+              ))}
+              <input
+                type="number"
+                min={1}
+                max={168}
+                value={hours}
+                onChange={(e) => setHours(e.target.value)}
+                aria-label="Custom hours per week"
+                className="w-20 rounded-md border bg-background px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-gold/30"
+              />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Study days</p>
+            <div className="flex flex-wrap gap-1.5">
+              {DAYS.map((d) => {
+                const on = days.includes(d.n)
+                return (
+                  <button
+                    key={d.n}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      setDays((prev) => (on ? prev.filter((x) => x !== d.n) : [...prev, d.n]))
+                    }
+                    className={`w-12 rounded-md border py-1 text-xs font-medium transition-colors ${
+                      on ? 'border-gold bg-gold/15 text-gold' : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {d.l}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {valid
+              ? `That's about ${fmt(perDay)} on each of your ${days.length} study day${days.length === 1 ? '' : 's'}. Missed time rolls into the next day.`
+              : 'Pick at least one day and 1–168 hours.'}
+          </p>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
+            Cancel
+          </Button>
+          <Button onClick={save} disabled={!valid || saving} className="font-semibold">
+            {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            Save target
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 function fmt(min: number): string {
   if (min <= 0) return '0m'
@@ -134,10 +283,19 @@ function DayCard({
   )
 }
 
-export function RollingWindow({ initial }: { initial: RollingWindowData }) {
+export function RollingWindow({
+  initial,
+  studentId,
+  paceSettings,
+}: {
+  initial: RollingWindowData
+  studentId: string
+  paceSettings: PaceSettings
+}) {
   const router = useRouter()
   const [data, setData] = useState<RollingWindowData>(initial)
   const [busy, setBusy] = useState(false)
+  const [targetOpen, setTargetOpen] = useState(false)
 
   async function handleLog(minutes: number) {
     setBusy(true)
@@ -170,11 +328,22 @@ export function RollingWindow({ initial }: { initial: RollingWindowData }) {
           <Button
             size="sm"
             className="mt-1 font-semibold"
-            onClick={() => router.push('/student/settings')}
+            onClick={() => setTargetOpen(true)}
           >
             Set my weekly target
           </Button>
         </CardContent>
+        <WeeklyTargetDialog
+          open={targetOpen}
+          onOpenChange={setTargetOpen}
+          studentId={studentId}
+          paceSettings={paceSettings}
+          initialDays={data.study_days}
+          onSaved={(next) => {
+            setData(next)
+            router.refresh()
+          }}
+        />
       </Card>
     )
   }

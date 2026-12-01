@@ -1,6 +1,9 @@
 'use client'
 
 import ReactMarkdown, { type Components } from 'react-markdown'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
+import 'katex/dist/katex.min.css'
 
 // AI-generated lesson content (questions, explanations, options, bullets)
 // often comes back with markdown emphasis (**bold**, bullet dashes, stray
@@ -25,7 +28,17 @@ const INLINE_COMPONENTS: Components = {
   h3: ({ children }) => <strong className="font-semibold">{children}</strong>,
 }
 
-export function LessonProse({ text }: { text?: string | null }) {
+// `math` is opt-in: with remark-math on, a plain "$5 and $10" (business
+// arithmetic, prices) would be parsed as an equation, so only content
+// generated with a "$...$ means LaTeX" contract turns it on.
+export function LessonProse({ text, math = false }: { text?: string | null; math?: boolean }) {
   if (!text) return null
+  if (math) {
+    return (
+      <ReactMarkdown components={INLINE_COMPONENTS} remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+        {text}
+      </ReactMarkdown>
+    )
+  }
   return <ReactMarkdown components={INLINE_COMPONENTS}>{text}</ReactMarkdown>
 }

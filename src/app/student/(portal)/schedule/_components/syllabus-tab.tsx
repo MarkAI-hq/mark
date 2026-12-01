@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { useOpenStartedLesson } from '@/hooks/use-open-started-lesson'
 import type { ColumnDef } from '@tanstack/react-table'
 import {
   CheckCircle2, Clock, AlertTriangle, XCircle, Circle,
@@ -10,7 +10,9 @@ import {
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { DataTable } from '@/components/ui/data-table'
+import { DataTable, RowExpandToggle } from '@/components/ui/data-table'
+import { groupByTopic, mergedSubtopics } from '@/lib/topic-groups'
+import { WeekSpanBar } from '@/components/students/week-span-bar'
 import { toast } from 'sonner'
 import {
   type PacingResponse,
@@ -67,38 +69,52 @@ function entryStatus(entry: PacingEntry) {
 
 // ── Entries table ─────────────────────────────────────────────────────────────
 
+const STATUS_RANK = (e: PacingEntry) =>
+  e.is_behind && e.plan_count === 0 ? 0 : e.is_behind ? 1 : e.status === 'at_risk' ? 2 : e.status === 'developing' ? 3 : e.status === 'strong' ? 5 : 4
+
 function SchemeEntriesTable({
   entries,
+  totalWeeks,
+  currentWeek,
   onCatchUp,
   loading,
 }: {
   entries: PacingEntry[]
+  totalWeeks: number
+  currentWeek: number | null
   onCatchUp: (topic: string) => void
   loading: (topic: string) => boolean
 }) {
-  const columns: ColumnDef<PacingEntry>[] = [
+  // One row per topic; a topic taught over several weeks shows its span on a
+  // term track instead of repeating once per week. Expand for each week.
+  const groups = groupByTopic(entries, {
+    subject: () => '',
+    topic: (e) => e.topic,
+    week: (e) => e.week_number,
+  })
+  type G = (typeof groups)[number]
+  // The entry that decides the row's status/CTA: the one most in need of work.
+  const lead = (g: G) => [...g.items].sort((a, b) => STATUS_RANK(a) - STATUS_RANK(b))[0]
+
+  const columns: ColumnDef<G>[] = [
     {
-      id: 'week',
-      header: 'Week',
-      accessorFn: (e) => e.week_number,
-      cell: ({ getValue }) => (
-        <span className="text-xs text-muted-foreground tabular-nums">Wk {getValue<number>()}</span>
-      ),
-    },
-    {
-      accessorKey: 'topic',
+      id: 'topic',
       header: 'Topic',
+      accessorFn: (g) => g.topic,
       cell: ({ row }) => {
-        const entry = row.original
-        const { Icon, iconClass } = entryStatus(entry)
+        const g = row.original
+        const { Icon, iconClass } = entryStatus(lead(g))
+        const subs = mergedSubtopics(g.items, (e) => e.subtopics)
         return (
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <RowExpandToggle row={row} />
             <Icon className={`h-3.5 w-3.5 shrink-0 ${iconClass}`} />
             <div className="min-w-0">
-              <p className="text-sm font-medium truncate">{formatTopicTitle(entry.topic)}</p>
-              {entry.subtopics.length > 0 && (
+              <p className="text-sm font-medium truncate">{formatTopicTitle(g.topic)}</p>
+              {subs.length > 0 && (
                 <p className="text-[11px] text-muted-foreground truncate">
-                  {entry.subtopics.slice(0, 2).map(formatTopicTitle).join(' · ')}
+                  {subs.slice(0, 2).map(formatTopicTitle).join(' · ')}
+                  {subs.length > 2 ? ` · +${subs.length - 2}` : ''}
                 </p>
               )}
             </div>
@@ -107,22 +123,30 @@ function SchemeEntriesTable({
       },
     },
     {
+      id: 'week',
+      header: 'Weeks',
+      accessorFn: (g) => g.weeks[0] ?? 0,
+      cell: ({ row }) => (
+        <WeekSpanBar weeks={row.original.weeks} totalWeeks={totalWeeks} currentWeek={currentWeek} />
+      ),
+    },
+    {
       id: 'weight',
       header: 'Weight',
-      accessorFn: (e) => e.curriculum_weight ?? -1,
+      accessorFn: (g) => g.items.reduce((s, e) => s + (e.curriculum_weight ?? 0), 0),
       cell: ({ row }) => {
-        const w = row.original.curriculum_weight
-        return w !== null
-          ? <span className="text-xs text-muted-foreground tabular-nums">{w.toFixed(0)}%</span>
+        const ws = row.original.items.map((e) => e.curriculum_weight).filter((w): w is number => w !== null)
+        return ws.length
+          ? <span className="text-xs text-muted-foreground tabular-nums">{ws.reduce((a, b) => a + b, 0).toFixed(0)}%</span>
           : <span className="text-xs text-muted-foreground/50">—</span>
       },
     },
     {
       id: 'mastery',
       header: 'Mastery',
-      accessorFn: (e) => e.student_mastery ?? -1,
+      accessorFn: (g) => lead(g).student_mastery ?? -1,
       cell: ({ row }) => {
-        const entry = row.original
+        const entry = lead(row.original)
         if (entry.student_mastery !== null) {
           return (
             <span className={`text-xs tabular-nums font-medium ${
@@ -131,7 +155,7 @@ function SchemeEntriesTable({
             }`}>{entry.student_mastery}%</span>
           )
         }
-        return entry.is_due
+        return row.original.items.some((e) => e.is_due)
           ? <span className="text-xs text-muted-foreground">not studied</span>
           : <span className="text-xs text-muted-foreground/50">upcoming</span>
       },
@@ -140,7 +164,7 @@ function SchemeEntriesTable({
       id: 'actions',
       header: '',
       cell: ({ row }) => {
-        const entry = row.original
+        const entry = lead(row.original)
         const { ctaLabel } = entryStatus(entry)
         if (!ctaLabel) return null
         return (
@@ -162,8 +186,29 @@ function SchemeEntriesTable({
   return (
     <DataTable
       columns={columns}
-      data={entries}
+      data={groups}
       filter={{ prompt: 'Search topics...', column: 'topic' }}
+      renderExpanded={(g) =>
+        g.items.length > 1 ? (
+          <ul className="divide-y divide-border/50">
+            {[...g.items].sort((a, b) => a.week_number - b.week_number).map((e) => {
+              const { Icon, iconClass } = entryStatus(e)
+              return (
+                <li key={e.id} className="flex items-center gap-3 px-12 py-2">
+                  <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">Wk {e.week_number}</span>
+                  <Icon className={`h-3.5 w-3.5 shrink-0 ${iconClass}`} />
+                  <span className="min-w-0 flex-1 truncate text-xs">
+                    {e.subtopics.length ? e.subtopics.map(formatTopicTitle).join(' · ') : formatTopicTitle(e.topic)}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">
+                    {e.is_delivered ? 'Taught' : e.is_due ? 'Due' : 'Upcoming'}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        ) : null
+      }
     />
   )
 }
@@ -171,7 +216,7 @@ function SchemeEntriesTable({
 // ── Scheme panel ──────────────────────────────────────────────────────────────
 
 function SchemePanel({ scheme }: { scheme: PacingScheme }) {
-  const router = useRouter()
+  const openStartedLesson = useOpenStartedLesson()
   const [pending, startTransition] = useTransition()
   const [activeTopic, setActiveTopic] = useState<string | null>(null)
 
@@ -181,10 +226,7 @@ function SchemePanel({ scheme }: { scheme: PacingScheme }) {
       const { data, error } = await initiateFreeStudyPlan(scheme.subject, topic)
       setActiveTopic(null)
       if (error) { toast.error(error.message); return }
-      if (data?.plan_id) {
-        toast.success('Study plan created!')
-        router.push(`/student/study-plans/${data.plan_id}/studio`)
-      }
+      openStartedLesson(data, { readyMessage: 'Lesson ready!' })
     })
   }
 
@@ -290,6 +332,8 @@ function SchemePanel({ scheme }: { scheme: PacingScheme }) {
       ) : (
         <SchemeEntriesTable
           entries={scheme.entries}
+          totalWeeks={scheme.total_weeks}
+          currentWeek={scheme.is_active ? scheme.current_week : null}
           onCatchUp={handleCatchUp}
           loading={(topic) => pending && activeTopic === topic}
         />
@@ -365,7 +409,7 @@ function FallbackTopicsTable({
 // ── Fallback: no SoW ──────────────────────────────────────────────────────────
 
 function FallbackPanel({ topics }: { topics: PacingResponse['fallback_topics'] }) {
-  const router = useRouter()
+  const openStartedLesson = useOpenStartedLesson()
   const [, startTransition] = useTransition()
 
   if (!topics?.length) {
@@ -386,10 +430,7 @@ function FallbackPanel({ topics }: { topics: PacingResponse['fallback_topics'] }
     startTransition(async () => {
       const { data, error } = await initiateFreeStudyPlan(subject, topic)
       if (error) { toast.error(error.message); return }
-      if (data?.plan_id) {
-        toast.success('Study plan created!')
-        router.push(`/student/study-plans/${data.plan_id}/studio`)
-      }
+      openStartedLesson(data, { readyMessage: 'Lesson ready!' })
     })
   }
 
@@ -456,6 +497,16 @@ export function SyllabusTab({ data }: { data: PacingResponse }) {
               )}
             </button>
           ))}
+        </div>
+      )}
+
+      {current && (
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="text-sm font-semibold">{current.subject}</h3>
+          <span className="text-xs text-muted-foreground">
+            {current.term}
+            {current.is_active && current.current_week ? ` · Week ${current.current_week} of ${current.total_weeks}` : ''}
+          </span>
         </div>
       )}
 

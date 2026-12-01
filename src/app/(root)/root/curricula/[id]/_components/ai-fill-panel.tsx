@@ -88,7 +88,7 @@ export function AiFillPanel({
       <div>
         <h2 className="text-sm font-semibold text-white">AI Fill from Syllabus</h2>
         <p className="text-xs mt-1" style={{ color: 'rgba(255,255,255,0.4)' }}>
-          Upload a PDF or DOCX syllabus and AI will propose a schema patch. You review it before applying.
+          Upload the official syllabus (PDF or DOCX). AI drafts every topic with its learning outcomes, class year, term and periods, plus a prerequisite graph; links that point to a later year, unknown topics or cycles are dropped. You review the draft before applying, then save and publish.
         </p>
       </div>
 
@@ -153,7 +153,7 @@ export function AiFillPanel({
             style={{ background: '#c9a84c', color: '#08080f' }}
           >
             <Wand2 className="h-4 w-4" />
-            Generate patch
+            Draft from syllabus
           </button>
         </div>
       )}
@@ -201,6 +201,32 @@ export function AiFillPanel({
               ))}
             </div>
           </div>
+
+          {/* Warnings + dropped prerequisite links */}
+          {(result.warnings?.length ?? 0) > 0 && (
+            <div className="rounded-xl p-4 space-y-1.5" style={{ background: 'rgba(251,191,36,0.06)', border: '1px solid rgba(251,191,36,0.2)' }}>
+              <p className="text-xs font-semibold" style={{ color: '#fbbf24' }}>Check before publishing</p>
+              <ul className="list-disc pl-4 space-y-1">
+                {result.warnings!.map(w => (
+                  <li key={w} className="text-xs" style={{ color: 'rgba(255,255,255,0.7)' }}>{w}</li>
+                ))}
+              </ul>
+              {(result.dropped_edges?.length ?? 0) > 0 && (
+                <details className="pt-1">
+                  <summary className="text-xs cursor-pointer" style={{ color: 'rgba(255,255,255,0.5)' }}>
+                    Dropped prerequisite links ({result.dropped_edges!.length})
+                  </summary>
+                  <ul className="mt-1 space-y-0.5">
+                    {result.dropped_edges!.map((d, i) => (
+                      <li key={i} className="text-xs font-mono break-words" style={{ color: 'rgba(255,255,255,0.5)' }}>
+                        {d.topic} ← {d.prerequisite} ({d.reason.replace('_', ' ')})
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
 
           {/* Proposed patch preview */}
           <div
